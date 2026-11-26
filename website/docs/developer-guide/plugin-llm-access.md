@@ -34,6 +34,53 @@ SDK initialisation. The plugin runs against whatever provider and
 model the user is currently using — when they switch providers, the
 plugin follows them automatically.
 
+## Opt-in model turns for a bounded browser worker
+
+A trusted browser plugin can use `ctx.llm.bounded_browser_worker` for a sequence of
+model turns. This is **not** a general subagent: it inherits no tools, never drives a
+browser, and never calls a model to summarize, compress or repair a result. It only
+proposes a function from the fixed set the caller supplied. The caller validates
+arguments, enforces the user's site, action and approval rules, and brings bounded
+observations into the next turn. A proposal is not permission to act.
+
+Enable this interface only for the intended plugin with the YAML boolean
+`plugins.entries.<id>.llm.allow_bounded_browser_worker: true`. There is no
+model-facing opt-in. If this plugin has model or provider allowlists, the
+configured route must also satisfy both. This version requires an explicitly configured OpenRouter
+delegation model and the standard HTTPS Chat Completions endpoint. No custom URL,
+auto route, request overrides or fallback. Existing completion and delegation APIs
+do not run the admission callback.
+
+```python
+async with ctx.llm.bounded_browser_worker(
+    grant_id=grant_id, tools=reviewed_tools, reserve=reserve_attempt,
+    max_output_tokens=256, timeout_s=30,
+) as worker:
+    proposal = await worker.turn(messages)
+```
+
+The boundary is the outbound HTTPS request from Hermes to OpenRouter. Remote
+provider infrastructure is outside the client; the request disables upstream
+provider fallback and requires support for its parameters.
+
+`reserve_attempt(attempt)` is async. It sees an opaque run grant, a new attempt ID,
+the configured model, the output cap, and the **final serialized provider request
+body**, including messages and tool schemas, but no transport credentials or HTTP headers.
+Treat that body as private. Before returning literal `True`, the trusted host must
+atomically reserve a conservative upper bound on all provider input (including
+framing) plus the output cap against the live grant. Unsupported accounting,
+expired/cancelled grants and insufficient balance must deny. The ledger must
+survive restarts and coordinate all workers using a grant. Do not refund ambiguous
+sends. The fork itself does not estimate tokens, store a ledger or grant site access.
+
+Each wire attempt requires its own reservation, including one optional retry after
+a disconnect. No redirects or SDK retries. One turn at a time per worker, a
+64 KiB request-body ceiling, and a deadline for the entire worker. Admission
+failure, cancellation, timeout, malformed response or exhausted retry stops
+that worker; do not fall back to the ordinary API. A send admitted before a
+cancellation may already have reached the provider. A new caller with the same
+grant still needs admission against the same ledger.
+
 ## A more complete chat example
 
 ```python

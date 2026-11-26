@@ -16,7 +16,10 @@ import json
 import logging
 import re
 from dataclasses import dataclass, field
-from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence, Union
+from typing import TYPE_CHECKING, Any, Awaitable, Callable, Dict, List, Optional, Sequence, Union
+
+if TYPE_CHECKING:
+    from agent.bounded_browser import BoundedBrowserWorker, Reserve
 
 logger = logging.getLogger(__name__)
 
@@ -102,6 +105,7 @@ class _TrustPolicy:
     # Lets ``complete(task=...)`` borrow the host's *built-in* aux task slots.
     # Slots the plugin registered itself are always allowed. Fail-closed.
     allow_task_override: bool = False
+    allow_bounded_browser_worker: bool = False
 
 
 # The ``allow_*_override`` config keys; each is a same-named ``_TrustPolicy`` field.
@@ -137,6 +141,7 @@ def _resolve_trust_policy(plugin_id: str) -> _TrustPolicy:
     return _TrustPolicy(
         plugin_id=plugin_id, allowed_providers=allowed_providers, allow_any_provider=allow_any_provider,
         allowed_models=allowed_models, allow_any_model=allow_any_model,
+        allow_bounded_browser_worker=llm_cfg.get("allow_bounded_browser_worker") is True,
         **{name: bool(llm_cfg.get(name, False)) for name in _OVERRIDE_FLAGS},
     )
 
@@ -442,6 +447,16 @@ class PluginLlm:
         self._policy_loader = policy_loader or _resolve_trust_policy
         self._sync_caller = sync_caller
         self._async_caller = async_caller
+
+    def bounded_browser_worker(
+        self, *, grant_id: str, tools: list[dict], reserve: Reserve, max_output_tokens: int, timeout_s: float = 30,
+    ) -> BoundedBrowserWorker:
+        """Open a proposal-only worker on the configured delegation route, not a general subagent."""
+        policy = self._policy_loader(self._plugin_id)
+        if not policy.allow_bounded_browser_worker:
+            raise _denied(self._plugin_id, "open a bounded browser worker", "allow_bounded_browser_worker")
+        from agent.bounded_browser import open_worker
+        return open_worker(grant_id, tools, reserve, max_output_tokens, timeout_s, policy)
 
     def complete(
         self, messages: List[Dict[str, Any]], *, provider: Optional[str] = None, model: Optional[str] = None,
