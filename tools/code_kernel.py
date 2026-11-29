@@ -783,7 +783,7 @@ def execute_in_session_kernel(
     # of the session it was spawned for (the run-token scope stays last, shutdown_kernels_for_run).
     from gateway.session_context import apply_session_id
     key = (_resolve_owner(task_id) or "", mode, child_python, child_cwd, tuple(sorted(sandbox_tools)),
-           apply_session_id({}).get("HERMES_SESSION_ID", ""), _run_token_scope())
+           apply_session_id({}).get("HERMES_SESSION_ID"), _run_token_scope())  # None (absent) != ""
     exec_start = time.monotonic()
     kernel, state_reset = _acquire_kernel(key, reset)
     try:

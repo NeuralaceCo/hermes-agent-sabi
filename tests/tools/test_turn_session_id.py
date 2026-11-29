@@ -90,8 +90,8 @@ def _unbound(read, *, child=None):
 
 @pytest.fixture(autouse=True)
 def _mirror():
-    with patch.dict(os.environ, {SID: "ambient"}):
-        set_session_vars()  # the process has served a session: ContextVars are authoritative
+    # Engaged = the process has served a session, so ContextVars are authoritative.
+    with patch.dict(os.environ, {SID: "ambient"}), patch("gateway.session_context._session_context_engaged", True):
         yield
 
 
@@ -148,8 +148,44 @@ def test_a_sub_agent_running_after_its_turn_ended_still_names_that_turn():
 
 
 def test_an_unengaged_cli_keeps_what_the_env_holds():
+    def sub_agent_of_no_turn():
+        with delegated_child_context("sub"):
+            return _terminal_env().get(SID), apply_session_id({})
+
     with patch("gateway.session_context._session_context_engaged", False):
         assert contextvars.Context().run(apply_session_id, {SID: "cli"}) == {SID: "cli"}
+        # The sub-agent's own id is not written first and then kept: the process mirror stays.
+        assert contextvars.Context().run(sub_agent_of_no_turn) == ("ambient", {})
+
+
+def test_a_session_kernel_tells_no_session_from_an_empty_one():
+    # Its env is frozen at spawn: a cell bound to "" and a cell that never bound must not share one.
+    from tools.approval_context import reset_current_session_key, set_current_session_key
+    from tools.code_execution_tool import execute_code
+    from tools.code_kernel import shutdown_all_kernels
+
+    def cell(bind):
+        def body():
+            key = set_current_session_key("one-owner")
+            tokens = set_session_vars(platform="", session_id="") if bind else None
+            try:
+                return json.loads(execute_code(
+                    "import os\nprint('[' + os.environ.get('HERMES_SESSION_ID', 'NONE') + ']')", task_id="t"))["output"]
+            finally:
+                if tokens:
+                    clear_session_vars(tokens)
+                reset_current_session_key(key)
+        return contextvars.Context().run(body)
+
+    shutdown_all_kernels()
+    try:
+        with patch.dict(os.environ, {"TERMINAL_ENV": "local"}), patch(
+                "tools.code_execution_tool._load_config",
+                return_value={"mode": "strict", "kernel_mode": "session", "timeout": 30}):
+            seen = [cell(True), cell(False), cell(True)]
+    finally:
+        shutdown_all_kernels()
+    assert ["[]" in seen[0], "[NONE]" in seen[1], "[]" in seen[2]] == [True, True, True], seen
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX local backend")

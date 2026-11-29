@@ -227,12 +227,14 @@ def _inject_session_context_env(env: dict) -> None:
         return
     _engaged = session_context_engaged()
     for var_name, var in _VAR_MAP.items():
+        if var_name == "HERMES_SESSION_ID":
+            continue  # apply_session_id's alone: a delegate_task child's own id never reaches env
         value = var.get()
         if value is not _UNSET:
             env[var_name] = "" if value is None else str(value)
         elif _engaged:
             env.pop(var_name, None)
-    apply_session_id(env)  # a delegate_task child carries the spawning turn's id, not its own
+    apply_session_id(env)
 
 
 def _filter_secret_env(
