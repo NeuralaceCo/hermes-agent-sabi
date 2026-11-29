@@ -9,7 +9,7 @@ import threading
 from typing import Any, Dict, List
 
 from agent.memory_manager import sanitize_context
-from agent.message_content import flatten_message_text
+from agent.message_content import continuation_separator, flatten_message_text
 from agent.redact import redact_sensitive_text
 
 # Same logger name as the origin module so log records / caplog filters are unchanged.
@@ -44,7 +44,14 @@ class StreamDeliveryMixin:
         except Exception:
             logger.debug("%s plugin hook enqueue failed", label or event, exc_info=True)
 
-    def _reset_stream_delivery_tracking(self) -> None:
+    def _join_stream_continuation(self, text: str) -> str:
+        tail = getattr(self, "_stream_continuation_tail", "")
+        if text and tail:
+            self._stream_continuation_tail = ""
+            return continuation_separator(tail, text) + text
+        return text
+
+    def _reset_stream_delivery_tracking(self, *, continuing_length: bool = False) -> None:
         """Reset tracking for text delivered during the current model response.
 
         Flushes the think scrubber's benign tail first, routed through the context scrubber (a span
@@ -55,6 +62,7 @@ class StreamDeliveryMixin:
 
         def deliver(tail: str) -> None:
             if tail:
+                tail = self._join_stream_continuation(tail)
                 self._deliver_to_stream_callbacks(tail)
                 self._record_streamed_assistant_text(tail)
 
@@ -72,6 +80,12 @@ class StreamDeliveryMixin:
             deliver(ctx_scrubber.feed(think_tail) if think_tail and ctx_scrubber is not None else think_tail)
         if ctx_scrubber is not None:
             deliver(ctx_scrubber.flush())
+        if continuing_length:
+            parts = getattr(self, "_streamed_assistant_text_parts", None)
+            if parts:
+                self._stream_continuation_tail = parts[-1][-1]
+        else:
+            self._stream_continuation_tail = ""
         self._current_streamed_assistant_text = ""
 
     @property
@@ -306,7 +320,9 @@ class StreamDeliveryMixin:
             text = scrubber.feed(text) if scrubber is not None else sanitize_context(text)
             # Only strip leading newlines on the first delta — mid-stream "\n" is legitimate markdown.
             # Check the parts list, not the joined property (joining per token copies the whole reply).
-            if not prepended_break and not getattr(self, "_streamed_assistant_text_parts", None):
+            if getattr(self, "_stream_continuation_tail", ""):
+                text = self._join_stream_continuation(text)
+            elif not prepended_break and not getattr(self, "_streamed_assistant_text_parts", None):
                 text = text.lstrip("\n")
         if not text:
             return

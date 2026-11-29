@@ -13,10 +13,11 @@ import logging
 import re
 import time
 from dataclasses import dataclass, field, fields
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from agent.codex_responses_adapter import _summarize_user_message_for_log
 from agent.fast_mode import begin_turn as begin_fast_mode_turn
+from agent.message_content import continuation_separator
 from agent.message_metadata import append_message
 from agent.message_sanitization import _repair_tool_call_arguments, _sanitize_surrogates
 from agent.model_metadata import MINIMUM_CONTEXT_LENGTH, _estimate_tools_tokens_rough
@@ -250,13 +251,15 @@ def _moa_client_consumes_prepared_request(client: Any) -> bool:
     return callable(getattr(completions, "prepare", None))
 
 
-def _join_truncated_parts(parts: List[str]) -> str:
-    """Join continuation fragments, adding a newline where two would glue together (#78577)."""
+def _join_truncated_parts(parts: List[str], visible_text: Callable[[str], str] = str) -> str:
+    """Separate visible edges without disturbing the final whole-response reasoning scrub."""
     joined = ""
+    tail = ""
     for part in parts:
-        if joined and not joined[-1].isspace() and part and not part[0].isspace():
-            joined += "\n"
-        joined += part
+        visible = visible_text(part)
+        joined += continuation_separator(tail, visible) + part
+        if visible:
+            tail = visible[-1]
     return joined
 
 

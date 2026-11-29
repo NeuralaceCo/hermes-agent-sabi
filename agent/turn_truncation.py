@@ -233,7 +233,9 @@ def _continue_text(st: _Trunc, _retry: TurnRetryState, assistant_message: Any) -
         _retry.restart_with_length_continuation = True
         return st.done("break")
 
-    partial_response = agent._strip_think_blocks(_join_truncated_parts(st.truncated_response_parts)).strip()
+    partial_response = agent._strip_think_blocks(
+        _join_truncated_parts(st.truncated_response_parts, agent._strip_think_blocks)
+    ).strip()
     # The one-shot reasoning-off override must not leak into the next turn.
     agent._ephemeral_reasoning_off = False
     agent._vprint(

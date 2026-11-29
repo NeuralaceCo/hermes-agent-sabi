@@ -8,6 +8,10 @@ _NON_TEXT_PART_TYPES = {"image", "image_url", "input_image", "audio", "input_aud
 _TEXT_KEYS = ("text", "content", "input_text", "output_text", "summary_text")
 
 
+def continuation_separator(left: str, right: str) -> str:
+    return "\n" if left and right and not left[-1].isspace() and not right[0].isspace() else ""
+
+
 def _field(value: Any, key: str) -> Any:
     return value.get(key) if isinstance(value, Mapping) else getattr(value, key, None)
 

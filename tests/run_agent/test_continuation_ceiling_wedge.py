@@ -234,6 +234,56 @@ class TestContinuationCeilingWedge:
 class TestTruncatedPartJoining:
     """#78577 — parts joined with no separator glued text together."""
 
+    @pytest.mark.parametrize(("rounds", "expected"), [
+        ([["First."], ["Second."]], "First.\nSecond."),
+        ([["First. "], ["Second."]], "First. Second."),
+        ([["First."], [" ", "Second."]], "First. Second."),
+        ([["First."], ["\n", "\nSecond."]], "First.\n\nSecond."),
+        ([["First."], [None], ["Second."]], "First.\nSecond."),
+        ([[None], ["Second."]], "Second."),
+        ([["First."], ["<thi", "nk>hidden</think>", "Second."]], "First.\nSecond."),
+        ([["First."], ["<think>hidden</think>", " Second."]], "First. Second."),
+        ([["First."], ["<"], ["Third."]], "First.\n<\nThird."),
+    ])
+    def test_stream_and_final_join_length_fragments(self, loop_agent, rounds, expected):
+        from tests.run_agent.test_run_agent import _make_chunk
+
+        deltas = []
+        loop_agent.stream_delta_callback = deltas.append
+        streams = []
+        for i, texts in enumerate(rounds):
+            chunks = [_make_chunk(content=text) for text in texts]
+            for text, chunk in zip(texts, chunks):
+                if text is None:
+                    chunk.choices[0].delta.reasoning_content = "hidden"
+            finish = "stop" if i == len(rounds) - 1 else "length"
+            streams.append(iter([*chunks, _make_chunk(finish_reason=finish)]))
+        loop_agent.client.chat.completions.create.side_effect = streams
+
+        result = _run(loop_agent, "write a report")
+
+        assert result["completed"] and result["api_calls"] == len(rounds)
+        assert result["final_response"] == expected
+        assert "".join(deltas) == expected
+
+    def test_normal_tool_round_keeps_its_own_stream_break(self, loop_agent):
+        from tests.run_agent.test_run_agent import _make_chunk, _make_tc_delta
+
+        deltas = []
+        loop_agent.stream_delta_callback = deltas.append
+        loop_agent.valid_tool_names = {"web_search"}
+        loop_agent.client.chat.completions.create.side_effect = [
+            iter([_make_chunk(content="Checking."), _make_chunk(tool_calls=[
+                _make_tc_delta(tc_id="c1", name="web_search", arguments="{}")
+            ]), _make_chunk(finish_reason="tool_calls")]),
+            iter([_make_chunk(content="Done."), _make_chunk(finish_reason="stop")]),
+        ]
+        with patch("model_tools.handle_function_call", return_value="result"):
+            result = _run(loop_agent, "check this")
+
+        assert result["completed"] and result["final_response"] == "Done."
+        assert "".join(filter(None, deltas)) == "Checking.\n\nDone."
+
     def test_glued_parts_get_a_newline(self):
         from agent.conversation_loop import _join_truncated_parts
         assert _join_truncated_parts(

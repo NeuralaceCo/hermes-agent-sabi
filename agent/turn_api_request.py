@@ -103,7 +103,9 @@ def build_api_request(
         _moa_client_consumes_prepared_request, _redecorate_prompt_cache_for_provider,
     )
 
-    agent._reset_stream_delivery_tracking()
+    agent._reset_stream_delivery_tracking(
+        continuing_length=bool(messages and messages[-1].get("_length_continuation_nudge"))
+    )
     # Per-attempt first-chunk timestamp so a stale value never leaks into post_api_request.
     agent._last_api_first_chunk_at = None
     # api_messages was built for the primary; a fallback (DeepSeek / Kimi / MiMo) may
