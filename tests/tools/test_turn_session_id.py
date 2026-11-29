@@ -147,6 +147,20 @@ def test_a_sub_agent_running_after_its_turn_ended_still_names_that_turn():
     assert contextvars.Context().run(body) == {SID: "run-a"}
 
 
+def test_an_execute_code_child_never_gets_the_mirror_through_a_passthrough(tmp_path):
+    # Whatever let HERMES_SESSION_ID through the scrub, the child's value is the bridge's or none,
+    # engaged or not (the session kernel keys on exactly that).
+    from tools import code_execution_env as cee
+
+    def build():
+        with patch.object(cee, "_scrub_child_env", lambda env: {"PATH": "/bin", SID: env[SID]}):
+            return _exec_env(tmp_path).get(SID)
+
+    for engaged in (True, False):
+        with patch("gateway.session_context._session_context_engaged", engaged):
+            assert contextvars.Context().run(build) is None
+
+
 def test_an_unengaged_cli_keeps_what_the_env_holds():
     def sub_agent_of_no_turn():
         with delegated_child_context("sub"):
@@ -183,6 +197,8 @@ def test_a_session_kernel_tells_no_session_from_an_empty_one():
                 "tools.code_execution_tool._load_config",
                 return_value={"mode": "strict", "kernel_mode": "session", "timeout": 30}):
             seen = [cell(True), cell(False), cell(True)]
+            from tools.code_kernel import _KERNELS
+            assert len(_KERNELS) == 2  # really the session kernel path, one kernel per kind
     finally:
         shutdown_all_kernels()
     assert ["[]" in seen[0], "[NONE]" in seen[1], "[]" in seen[2]] == [True, True, True], seen

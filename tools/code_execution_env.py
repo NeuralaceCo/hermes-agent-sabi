@@ -132,7 +132,9 @@ def _build_child_env(*, rpc_endpoint: str, rpc_token: str, tmpdir: str,
     apply_cap_run_token(child_env)
     # Cap (A195): the scrub drops HERMES_SESSION_ID with every other HERMES_* name, so a script's
     # cap-cli call could not say which of the concurrent turns it runs for. Same rule as a
-    # terminal command: this context's own id, or none.
+    # terminal command: this context's own id, or none. Nothing the scrub let through (an
+    # env_passthrough of the process mirror) survives: the session kernel keys on this value.
+    child_env.pop("HERMES_SESSION_ID", None)
     apply_session_id(child_env)
     apply_subprocess_home_env(child_env)
     # PYTHONPATH: the staging dir (hermes_tools.py) must always be importable even when project
