@@ -79,6 +79,21 @@ class TestDetectToolFailureMemory:
 class TestDetectToolFailureStructured:
     """Generic path: any tool that returns {"error": ...} JSON."""
 
+    def test_enrolled_tool_reports_call_outcome_not_nested_data(self):
+        from tools.registry import registry
+
+        name = "documents_list"
+        registry.register(name, "thread_assistant", {}, lambda args: "")
+        try:
+            listing = json.dumps({"ok": True, "result": {"documents": [{"status": "failed", "error": "scanned"}]}})
+            assert _detect_tool_failure(name, listing) == (False, "")
+            assert _detect_tool_failure(name, '{"ok": false, "error": "unavailable"}') == (True, " [unavailable]")
+            assert _detect_tool_failure(name, '{"ok": false}') == (True, " [error]")
+            assert _detect_tool_failure(name, '{"ok":"true","result":{"status":"failed"}}') == (True, " [error]")
+            assert _detect_tool_failure("other_tool", listing) == (True, " [error]")
+        finally:
+            registry.deregister(name)
+
     def test_read_file_error_surfaced(self):
         result = json.dumps({
             "path": "/nope/missing.py",
@@ -118,4 +133,3 @@ class TestGetCuteToolMessageFailureSuffix:
         ok = json.dumps({"success": True, "data": "hi"})
         line = get_cute_tool_message("web_search", {"query": "hi"}, 0.2, result=ok)
         assert "[" not in line.split("0.2s", 1)[1]
-
