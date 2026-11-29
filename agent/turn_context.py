@@ -77,6 +77,11 @@ def _agent_stale_thinking_on_wire(agent: Any) -> bool:
         return True
 
 
+def _user_context_injection(ext_prefetch_cache: str, plugin_user_context: str) -> str:
+    fenced = build_memory_context_block(ext_prefetch_cache) if ext_prefetch_cache else ""
+    return "\n\n".join(part for part in (fenced, plugin_user_context) if part)
+
+
 def compose_user_api_content(
     content: Any, ext_prefetch_cache: str, plugin_user_context: str
 ) -> Optional[str]:
@@ -86,11 +91,8 @@ def compose_user_api_content(
     (what turn N sends is what turn N+1 replays). ``None`` when nothing is injected."""
     if not isinstance(content, str):
         return None
-    fenced = build_memory_context_block(ext_prefetch_cache) if ext_prefetch_cache else ""
-    injections = [part for part in (fenced, plugin_user_context) if part]
-    if not injections:
-        return None
-    return content + "\n\n" + "\n\n".join(injections)
+    injection = _user_context_injection(ext_prefetch_cache, plugin_user_context)
+    return content + "\n\n" + injection if injection else None
 
 
 def substitute_api_content(api_msg: Dict[str, Any]) -> Optional[str]:
@@ -1052,6 +1054,10 @@ def build_api_messages(
                 # Reuse the prologue's stamp so sidecar and wire cannot drift
                 # and every pass this turn sends identical bytes.
                 api_msg["content"] = _api_content
+            elif isinstance(api_msg.get("content"), list):
+                injection = _user_context_injection(ext_prefetch_cache, plugin_user_context)
+                if injection:
+                    api_msg["content"].append({"type": "text", "text": injection})
             else:
                 # Callers that bypass the prologue stamping: compose live.
                 _composed = compose_user_api_content(

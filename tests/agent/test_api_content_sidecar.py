@@ -487,6 +487,27 @@ def _user_messages(req: dict) -> list:
 
 
 class TestWireInvariant:
+    def test_multipart_context_is_current_turn_wire_only(self, wire_env):
+        make_agent, handler, db, sid = wire_env
+        agent = make_agent()
+        parts = [{"type": "text", "text": "Compare these."},
+                 {"type": "image_url", "image_url": {"url": "data:image/png;base64,AA=="}}]
+        original = json.loads(json.dumps(parts))
+        handler.response_queue.extend([_tc_resp("read_file", '{"file_path": "/nonexistent-path"}'), _text_resp("done")])
+        with patch.object(agent, "_model_supports_vision", return_value=True):
+            agent.run_conversation(parts, conversation_history=[], task_id="photo")
+
+        calls = _chat_requests(handler)
+        assert len(calls) == 2
+        for request in calls:
+            assert _user_messages(request)[0]["content"] == [*original, {"type": "text", "text": "PLUGIN-CTX"}]
+        assert parts == original
+        [row] = [m for m in db.get_messages(sid) if m["role"] == "user"]
+        assert row["api_content"] is None
+        assert row["content"] == "Compare these.\n[screenshot]"
+        [canonical] = [m for m in db.get_messages_as_conversation(sid) if m["role"] == "user"]
+        assert canonical["content"] == row["content"] and "api_content" not in canonical
+
     def test_injection_sent_stamped_and_stable_within_turn(self, wire_env):
         """The current turn's user message goes out with the injected context,
         the sidecar equals the sent bytes exactly, the field never reaches the
