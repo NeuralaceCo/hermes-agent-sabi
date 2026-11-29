@@ -113,7 +113,9 @@ def test_parallel_children_keep_parent_environment_and_own_contexts():
     for child_id, observation in zip(child_ids, observations):
         context_id, subprocess_id, environment_id, after_context = observation
         assert context_id == child_id
-        assert subprocess_id == child_id
+        # Cap (A195): a spawned process carries the spawning turn's id, never the child's own.
+        # These workers inherited no turn (real delegation copies the parent's context), so none.
+        assert subprocess_id == "None"
         assert environment_id == "parent-session"
         # ThreadPoolExecutor workers do not inherit the caller's ContextVar;
         # the scope must restore that worker's original unset value.
