@@ -636,14 +636,43 @@ def _secret_url_error(url: str) -> Optional[dict]:
     return None
 
 
-def _url_policy_error(url: str, *, auto_local: bool = False) -> Optional[dict]:
+# A host embedder (the cap-ts Kernel plugin) names, per task, the hosts of the site the task's browser lease belongs
+# to. On those hosts a one-time sign-in link's own parameter (``?token=``, a magic link) may reach the cloud browser:
+# it is the site's sign-in for the user that site's profile already holds. Key-style names (access_token, api_key,
+# client_secret, signature …) and API-key prefixes stay refused everywhere. No entry: today's rule.
+_SIGN_IN_LINK_PARAMS = frozenset({"token", "magic", "magic_token", "code", "login_token", "signin_token",
+                                  "sign_in_token", "login", "otp"})
+_sign_in_link_hosts: Dict[str, frozenset] = {}
+
+
+def set_sign_in_link_hosts(task_id: Optional[str], hosts) -> None:
+    """Set (or, with no hosts, clear) the hosts a task's sign-in links may carry their token on."""
+    key = str(task_id or "default")
+    clean = frozenset(h.strip().lower().rstrip(".") for h in (hosts or ()) if isinstance(h, str) and h.strip())
+    if clean:
+        _sign_in_link_hosts[key] = clean
+    else:
+        _sign_in_link_hosts.pop(key, None)
+
+
+def _url_policy_error(url: str, *, auto_local: bool = False, task_id: Optional[str] = None) -> Optional[dict]:
     """Backend-aware URL checks on an already-normalized URL; None if allowed. Ordered floors:
-    (1) credential-like query params refused for cloud backends (third-party readers);
+    (1) credential-like query params refused for cloud backends (third-party readers), except a sign-in link's own
+    parameter on a host the task's embedder named (``set_sign_in_link_hosts``);
     (2) cloud metadata / IMDS refused UNCONDITIONALLY (a local Chromium on a cloud VM still
     reaches the host IMDS); (3) private addresses refused unless local, sidecar-routed, or
     ``browser.allow_private_urls``; (4) website policy allow/deny lists."""
     local = _cloud._is_local_backend()
     sensitive_query_key = _sensitive_query_param_name(url)
+    if sensitive_query_key and task_id is not None and _sign_in_link_hosts.get(str(task_id)):
+        import urllib.parse
+        parts = urllib.parse.urlsplit(url)
+        host = (parts.hostname or "").lower().rstrip(".")
+        keys = {urllib.parse.unquote(k).lower() for k, v in urllib.parse.parse_qsl(parts.query, keep_blank_values=True) if v}
+        named = {k for k in keys if _sensitive_query_param_name(f"https://h/?{urllib.parse.quote(k)}=x")}
+        if (parts.scheme == "https" and not parts.port and host in _sign_in_link_hosts[str(task_id)]
+                and named <= _SIGN_IN_LINK_PARAMS):
+            sensitive_query_key = None
     if sensitive_query_key and not local and not auto_local:
         return _err(
             "Blocked: URL contains a credential-like query parameter "
@@ -752,7 +781,7 @@ def browser_navigate(url: str, task_id: Optional[str] = None) -> str:
     nav_session_key = _navigation_session_key(effective_task_id, url)
     auto_local_this_nav = _is_local_sidecar_key(nav_session_key)
 
-    safety_error = _url_policy_error(url, auto_local=auto_local_this_nav)
+    safety_error = _url_policy_error(url, auto_local=auto_local_this_nav, task_id=effective_task_id)
     if safety_error is not None:
         return json.dumps(safety_error)
 
