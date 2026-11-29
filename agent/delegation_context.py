@@ -17,6 +17,12 @@ _DELEGATED_CHILD_CONTEXT: ContextVar[bool] = ContextVar("hermes_delegated_child_
 # so delegate_task-specific behaviour (subprocess env scrubbing, its error strings) is unchanged.
 _NON_DISPATCHER_OWNED_CONTEXT: ContextVar[bool] = ContextVar("hermes_non_dispatcher_owned_context", default=False)
 
+# Cap (A195): the session id of the turn that spawned the outermost delegate_task child. A child's
+# spawned processes carry it as HERMES_SESSION_ID (gateway.session_context.apply_session_id): a
+# tool call made for a sub-agent belongs to the turn that asked for it, not to the sub-agent's
+# internal session, which nothing outside this process knows.
+_SPAWNING_SESSION_ID: ContextVar = ContextVar("hermes_delegated_spawning_session_id", default=None)
+
 DELEGATED_CHILD_ENV_MARKER = "HERMES_DELEGATED_CHILD_CONTEXT"
 
 KANBAN_ENV_KEYS: tuple[str, ...] = (
@@ -30,19 +36,31 @@ def delegated_child_context(session_id: str | None = None) -> Iterator[None]:
     """Mark child execution and isolate its task-local session identity. Even a context
     entered without an id must restore the parent's session ContextVar (child
     construction calls ``set_current_session_id``)."""
+    outermost = not _DELEGATED_CHILD_CONTEXT.get()
     token = _DELEGATED_CHILD_CONTEXT.set(True)
+    spawning = None
     try:
-        from gateway.session_context import scoped_current_session_id  # lazy: it calls is_delegated_child_context()
+        from gateway.session_context import _SESSION_ID, scoped_current_session_id  # lazy: it calls is_delegated_child_context()
 
+        if outermost:  # a nested child keeps the turn's id, not its parent child's
+            spawning = _SPAWNING_SESSION_ID.set(_SESSION_ID.get())
         with scoped_current_session_id(session_id):
             yield
     finally:
+        if spawning is not None:
+            _SPAWNING_SESSION_ID.reset(spawning)
         _DELEGATED_CHILD_CONTEXT.reset(token)
 
 
 def is_delegated_child_context() -> bool:
     """Return True while code is running for a delegate_task child."""
     return bool(_DELEGATED_CHILD_CONTEXT.get())
+
+
+def spawning_session_id(own: object) -> object:
+    """The session id a spawned process carries: *own* outside a delegate_task child, the
+    spawning turn's inside one (whatever it was there, bound or not)."""
+    return _SPAWNING_SESSION_ID.get() if _DELEGATED_CHILD_CONTEXT.get() else own
 
 
 def enter_non_dispatcher_owned_context() -> Token[bool]:

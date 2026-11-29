@@ -779,8 +779,11 @@ def execute_in_session_kernel(
 ) -> str:
     """Run one cell in the (owner, mode, python, cwd, tools) session kernel. The owner is the
     session key (``_resolve_owner``), not the per-turn task id, so state survives across turns."""
+    # The spawn env's HERMES_SESSION_ID is frozen like the credential: a kernel serves only cells
+    # of the session it was spawned for (the run-token scope stays last, shutdown_kernels_for_run).
+    from gateway.session_context import apply_session_id
     key = (_resolve_owner(task_id) or "", mode, child_python, child_cwd, tuple(sorted(sandbox_tools)),
-           _run_token_scope())
+           apply_session_id({}).get("HERMES_SESSION_ID", ""), _run_token_scope())
     exec_start = time.monotonic()
     kernel, state_reset = _acquire_kernel(key, reset)
     try:

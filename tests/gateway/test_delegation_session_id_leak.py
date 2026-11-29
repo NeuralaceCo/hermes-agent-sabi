@@ -73,15 +73,18 @@ def test_child_execution_binds_own_id_then_restores_parent():
     assert os.environ["HERMES_SESSION_ID"] == "parent-session"
 
 
-def test_child_subprocess_environment_receives_child_id():
+def test_child_subprocess_environment_receives_the_spawning_turns_id():
+    # Cap (A195): in-process the child keeps its own id; a process it spawns carries the id of
+    # the turn that spawned the child (tests/tools/test_turn_session_id.py).
     set_current_session_id("parent-session")
 
     with delegated_child_context("child-session"):
         child_env = build_subprocess_env(
             base={"HERMES_SESSION_ID": "foreign-session"},
         )
+        assert get_session_env("HERMES_SESSION_ID") == "child-session"
 
-    assert child_env["HERMES_SESSION_ID"] == "child-session"
+    assert child_env["HERMES_SESSION_ID"] == "parent-session"
     assert os.environ["HERMES_SESSION_ID"] == "parent-session"
     assert _SESSION_ID.get() == "parent-session"
 

@@ -128,8 +128,12 @@ def _build_child_env(*, rpc_endpoint: str, rpc_token: str, tmpdir: str,
     child_env.pop("HERMES_TIMEZONE", None)
     # Cap (A126 §4): the scrub drops *TOKEN* names; a routine run's cap-cli calls from the
     # script need the run's own credential (the session kernel keys on it, see code_kernel).
-    from gateway.session_context import apply_cap_run_token
+    from gateway.session_context import apply_cap_run_token, apply_session_id
     apply_cap_run_token(child_env)
+    # Cap (A195): the scrub drops HERMES_SESSION_ID with every other HERMES_* name, so a script's
+    # cap-cli call could not say which of the concurrent turns it runs for. Same rule as a
+    # terminal command: this context's own id, or none.
+    apply_session_id(child_env)
     apply_subprocess_home_env(child_env)
     # PYTHONPATH: the staging dir (hermes_tools.py) must always be importable even when project
     # mode changes CWD. Hermes's root is added ONLY when the child runs in Hermes's Python env —
