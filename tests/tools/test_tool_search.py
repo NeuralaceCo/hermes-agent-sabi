@@ -596,6 +596,56 @@ class TestRegression_ToolsetScoping:
         # core tools are never deferrable
         assert "terminal" not in names
 
+    def test_configured_direct_tools_use_only_the_available_scoped_schemas(self):
+        import model_tools
+        from hermes_cli.config import get_config_path
+        from tools.registry import registry
+        from tools.tool_search import scoped_deferrable_names
+
+        direct, second, deferred, excluded, unavailable = (
+            "catalog_fixture_" + name for name in ("select", "open", "find", "admin", "offline"))
+        allowed = "catalog-fixture"
+        for name in (direct, second, deferred, excluded, unavailable):
+            registry.register(name=name, toolset=allowed if name != excluded else "catalog-fixture-hidden",
+                              schema=_td(name, name, {"kind": {"type": "string", "enum": ["one", "two"]}})["function"],
+                              check_fn=(lambda: False) if name == unavailable else None,
+                              handler=lambda args, **_: json.dumps({"kind": args["kind"]}))
+
+        def definitions(raw=False):
+            return model_tools.get_tool_definitions(enabled_toolsets=[allowed], quiet_mode=True, skip_tool_search_assembly=raw)
+
+        def call(tool, args):
+            return json.loads(model_tools.handle_function_call(tool, args, enabled_toolsets=[allowed]))
+
+        raw = definitions(raw=True)
+        expected = [td for td in raw if td["function"]["name"] in {direct, second}]
+        assert len(expected) == 2
+        for config in ({}, {"direct": direct}, {"direct": [1, None]}):
+            get_config_path().write_text(json.dumps({"tools": {"tool_search": config}}))
+            assert all(td not in definitions() for td in expected)
+
+        get_config_path().write_text(json.dumps({"tools": {"tool_search": {
+            "direct": [td["function"]["name"] for td in reversed(expected)] + [direct, excluded, unavailable],
+            "defer": [direct],
+        }}}))
+        visible = definitions()
+        assert scoped_deferrable_names(raw) == {deferred}
+        assert [td for td in visible if td in expected] == expected
+        assert not {deferred, excluded, unavailable} & {td["function"]["name"] for td in visible}
+        listing = next(td["function"]["description"] for td in visible if td["function"]["name"] == "tool_search")
+        assert deferred in listing and all(name not in listing for name in (direct, second, excluded, unavailable))
+        search = call("tool_search", {"queries": ["catalog_fixture"]})
+        assert set(search["tools"]) == {deferred}
+        described = call("tool_describe", {"names": [direct, second, deferred, excluded, unavailable]})
+        assert set(described["tools"]) == {deferred}
+        assert set(described["errors"]) == {direct, second}
+        assert set(described["not_found"]) == {excluded, unavailable}
+        assert call(direct, {"kind": "one"}) == {"kind": "one"}
+        for name in (direct, excluded, unavailable):
+            assert "error" in call("tool_call", {"name": name, "arguments": {"kind": "one"}})
+        assert call("tool_call", {"name": deferred, "arguments": {"kind": "two"}}) == {"kind": "two"}
+        assert "error" in call("tool_call", {"name": deferred, "arguments": {"kind": "bad"}})
+
 
 # ---------------------------------------------------------------------------
 # Catalog listing (skills-style progressive disclosure)

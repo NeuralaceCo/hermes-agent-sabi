@@ -98,6 +98,7 @@ tools:
     max_search_limit: 25
     listing: auto       # embed a grouped name+description catalog manifest
     listing_max_tokens: 4000
+    direct: []          # e.g. [lookup_contact] to keep its full schema in the prompt
 ```
 
 | Key | Default | Meaning |
@@ -108,9 +109,14 @@ tools:
 | `max_search_limit` | `25` | Hard upper bound the model can request via `limit` (per query). Range 1–50. |
 | `listing` | `auto` | Embed a skills-style manifest of every deferred tool (name + first sentence of its description, ≤60 chars, grouped by MCP server) in the `tool_search` bridge description. `auto` includes it when it fits the budget (falling back to names-only, then to the tier-2 server summary); `on`/`off` force either way. |
 | `listing_max_tokens` | `4000` | Absolute cap on the embedded listing, regardless of context size. Range 200–60000. Large catalogs degrade to names-only or per-server summaries, keeping full schemas available through search. |
+| `direct` | `[]` | Names of available tools to expose directly instead of through search, describe, or call. Exact names only; takes precedence over `defer`. This changes presentation, not which tools a session may use. |
 
 Per-call array caps are internal safety bounds, not configuration. Over-cap
 calls return an error so the model can retry with a smaller batch.
+
+A directly listed tool uses its normal handler with its concrete schema. The
+generic `tool_call` argument probe only runs on deferred calls; direct
+handlers must validate their own inputs and permissions.
 
 ### Why the listing exists
 
