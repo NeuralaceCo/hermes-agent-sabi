@@ -209,6 +209,10 @@ def classify_tool_failure(tool_name: str, result: str | None) -> tuple[bool, str
     if result is None or file_mutation_result_landed(tool_name, result):
         return False, ""
 
+    if tool_name == "web_extract":
+        from agent.display import _detect_tool_failure
+        return _detect_tool_failure(tool_name, result)
+
     if tool_name == "terminal":
         data = safe_json_loads(result)
         exit_code = data.get("exit_code") if isinstance(data, dict) else None
