@@ -2269,53 +2269,23 @@ def invoke_tool(agent, function_name: str, function_args: dict, effective_task_i
 
 
 def repair_tool_call(agent, tool_name: str) -> str | None:
-    """Repair a mismatched tool name (case, separators, CamelCase, ``_tool`` suffixes twice so
-    ``TodoTool_tool`` reduces fully, then fuzzy match) before aborting. Returns the repaired
-    name if in valid_tool_names, else None."""
-    from difflib import get_close_matches
-    if not tool_name:
+    """Resolve only an exact or unambiguous formatting variant of an advertised name."""
+    if not isinstance(tool_name, str) or not tool_name:
         return None
-    # VolcEngine api/plan leaks XML attribute fragments into tool_use.name (`terminal"
-    # parameter="command" ...`); trim at the first quote/angle bracket. Do NOT split on whitespace:
-    # "write file" must reach ``_norm`` -> ``write_file``.
-    # `terminal" parameter="command" string="true` `execute_code" parameter="code" string="true`
-    # `session_search" parameter="session_id" string="true` We trim at the first unambiguous XML/quote
-    # character so the rest of the repair pipeline (lowercase / snake_case / fuzzy match) can resolve the
-    # cleaned name to a real tool. Crucially we DO NOT split on whitespace: legitimate inputs like "write
-    # file" must keep flowing through ``_norm`` -> ``write_file`` (covered by test_space_to_underscore in
-    # tests/run_agent/test_repair_tool_call_name.py). See #33007.
-    for _xml_sep in ('"', "'", "<", ">"):
-        _idx = tool_name.find(_xml_sep)
-        if _idx > 0:
-            tool_name = tool_name[:_idx]
-    if not tool_name:
-        return None
-    _norm = lambda s: s.lower().replace("-", "_").replace(" ", "_")  # noqa: E731
-    _camel_snake = lambda s: re.sub(r"(?<!^)(?=[A-Z])", "_", s).lower()  # noqa: E731
+    if tool_name in agent.valid_tool_names:
+        return tool_name
 
-    def _strip_tool_suffix(s: str) -> str | None:
-        lc = s.lower()
-        return next((s[: -len(sfx)].rstrip("_-") for sfx in ("_tool", "-tool", "tool") if lc.endswith(sfx)), None)
-    # Cheap fast-paths first.
-    lowered = tool_name.lower()
-    if lowered in agent.valid_tool_names:
-        return lowered
-    normalized = _norm(tool_name)
-    if normalized in agent.valid_tool_names:
-        return normalized
-    cands: set[str] = {tool_name, lowered, normalized, _camel_snake(tool_name)}
-    for _ in range(2):  # strip trailing tool-suffix up to twice (TodoTool_tool needs it)
-        extra: set[str] = set()
-        for c in cands:
-            stripped = _strip_tool_suffix(c)
-            if stripped:
-                extra.update((stripped, _norm(stripped), _camel_snake(stripped)))
-        cands |= extra
-    for c in cands:
-        if c and c in agent.valid_tool_names:
-            return c
-    matches = get_close_matches(lowered, agent.valid_tool_names, n=1, cutoff=0.7)
-    return matches[0] if matches else None
+    def spelling(name: str) -> str | None:
+        if not re.fullmatch(r"[A-Za-z0-9]+(?:[ _-][A-Za-z0-9]+)*", name):
+            return None
+        words = re.sub(r"([A-Z])([A-Z][a-z])", r"\1_\2", name)
+        return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", words).lower().replace("-", "_").replace(" ", "_")
+
+    key = spelling(tool_name)
+    if key is None:
+        return None
+    matches = [name for name in agent.valid_tool_names if spelling(name) == key]
+    return matches[0] if len(matches) == 1 else None
 
 
 # Placeholder for an empty non-final message the provider would reject. Kept identical to the stub

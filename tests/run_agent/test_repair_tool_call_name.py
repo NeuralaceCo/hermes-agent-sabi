@@ -1,127 +1,66 @@
-"""Tests for AIAgent._repair_tool_call — tool-name normalization.
-
-Regression guard for #14784: Claude-style models sometimes emit
-class-like tool-call names (``TodoTool_tool``, ``Patch_tool``,
-``BrowserClick_tool``, ``PatchTool``). Before the fix they returned
-"Unknown tool" even though the target tool was registered under a
-snake_case name. The repair routine now normalizes CamelCase,
-strips trailing ``_tool`` / ``-tool`` / ``tool`` suffixes (up to
-twice to handle double-tacked suffixes like ``TodoTool_tool``), and
-falls back to fuzzy match.
-"""
-from __future__ import annotations
-
+"""Tool selection preserves identity; an unavailable spelling cannot pick a neighboring action."""
 from types import SimpleNamespace
 
 import pytest
 
-
-VALID = {
-    "todo",
-    "patch",
-    "browser_click",
-    "browser_navigate",
-    "web_search",
-    "read_file",
-    "write_file",
-    "terminal",
-    "execute_code",
-    "session_search",
-}
+from run_agent import AIAgent
 
 
-@pytest.fixture
-def repair():
-    """Return a bound _repair_tool_call built on a minimal shell agent.
-
-    We avoid constructing a real AIAgent (which pulls in credential
-    resolution, session DB, etc.) because the repair routine only
-    reads self.valid_tool_names. A SimpleNamespace stub is enough to
-    bind the unbound function.
-    """
-    from run_agent import AIAgent
-    stub = SimpleNamespace(valid_tool_names=VALID)
-    return AIAgent._repair_tool_call.__get__(stub, AIAgent)
+def agent_with(*names):
+    agent = SimpleNamespace(valid_tool_names=set(names))
+    agent._repair_tool_call = AIAgent._repair_tool_call.__get__(agent, AIAgent)
+    return agent
 
 
-class TestExistingBehaviorStillWorks:
-    """Pre-existing repairs must keep working (no regressions)."""
-
-    def test_lowercase_already_matches(self, repair):
-        assert repair("browser_click") == "browser_click"
-
-
-
-
-
-
-
-class TestClassLikeEmissions:
-    """Regression coverage for #14784 — CamelCase + _tool suffix variants."""
-
-    def test_camel_case_no_suffix(self, repair):
-        assert repair("BrowserClick") == "browser_click"
+@pytest.mark.parametrize(("proposed", "expected"), [
+    ("browser_click", "browser_click"),
+    ("BrowserClick", "browser_click"),
+    ("BROWSER_CLICK", "browser_click"),
+    ("browser-click", "browser_click"),
+    ("write file", "write_file"),
+    ("HTTPServerStatus", "http_server_status"),
+    ("execute_code", "execute_code"),
+    ("session_search", "session_search"),
+    ("plugin__version.2", "plugin__version.2"),
+])
+def test_exact_or_unambiguous_format(proposed, expected):
+    assert agent_with(expected)._repair_tool_call(proposed) == expected
 
 
+@pytest.mark.parametrize("proposed", [
+    "", None, "work_stop", "work_strat", "schedule_cancel", "work_start_tool",
+    '"terminal"', 'terminal"', 'terminal" parameter="command" string="true',
+    "terminal<other>", "work/Start", "work\nstart", "wоrk_start",
+])
+def test_unknown_or_malformed_names_are_not_repaired(proposed):
+    agent = agent_with("work_start", "schedule_list", "terminal")
+    assert agent._repair_tool_call(proposed) is None
 
 
+def test_exact_name_wins_and_ambiguous_format_is_rejected():
+    agent = agent_with("foo-bar", "foo_bar")
+    assert agent._repair_tool_call("foo-bar") == "foo-bar"
+    assert agent._repair_tool_call("foo_bar") == "foo_bar"
+    assert agent._repair_tool_call("FooBar") is None
 
 
+@pytest.mark.parametrize("valid_neighbor", [False, True])
+def test_validation_keeps_unknown_calls_out_of_dispatch(valid_neighbor):
+    from agent.turn_tool_validation import validate_tool_calls
 
-
-
-class TestEdgeCases:
-    """Edge inputs that must not crash or produce surprising results."""
-
-    def test_empty_string(self, repair):
-        assert repair("") is None
-
-
-
-
-
-class TestVolcEngineXmlPollution:
-    """Regression coverage for #33007 — VolcEngine ``api/plan`` endpoint
-    leaks raw XML attribute fragments into ``tool_use.name``.
-
-    Observed in production with the ``anthropic_messages`` API mode:
-
-        terminal" parameter="command" string="true
-        execute_code" parameter="code" string="true
-        session_search" parameter="session_id" string="true
-
-    The fix trims at the first ``"``/``'``/``<``/``>`` so the rest of
-    the repair pipeline can resolve the cleaned name to a real tool.
-    """
-
-    def test_terminal_with_xml_attribute_pollution(self, repair):
-        # Exact pattern from the bug report (terminal call).
-        polluted = 'terminal" parameter="command" string="true'
-        assert repair(polluted) == "terminal"
-
-
-
-
-    def test_tool_name_with_trailing_quote_only(self, repair):
-        # Minimal leak — just a stray trailing quote, no full attribute.
-        assert repair('terminal"') == "terminal"
-
-
-
-    def test_clean_tool_name_unaffected_by_sanitizer(self, repair):
-        # Pure passthrough — no XML/quote chars, no change.
-        assert repair("execute_code") == "execute_code"
-        assert repair("session_search") == "session_search"
-
-    def test_space_separated_name_still_normalizes(self, repair):
-        # Critical: the XML strip must NOT consume whitespace, or the
-        # legitimate ``"write file" -> write_file`` repair path breaks.
-        assert repair("write file") == "write_file"
-
-
-    def test_leading_quote_falls_through_to_fuzzy_match(self, repair):
-        # Sanitizer only trims when the XML char is at idx > 0 — a
-        # name that *starts* with a quote is left untouched so the
-        # rest of the pipeline (fuzzy match at 0.7 cutoff) can still
-        # recover the obvious target.
-        assert repair('"terminal"') == "terminal"
+    agent = agent_with("work_start", "schedule_list")
+    agent._uniquify_tool_call_ids = lambda _: None
+    agent._buffer_vprint = lambda _: None
+    agent._build_assistant_message = lambda *_: {"role": "assistant", "content": ""}
+    agent._invalid_tool_retries = 0
+    agent.log_prefix = ""
+    names = ["work_stop", "schedule_cancel"] + (["ScheduleList"] if valid_neighbor else [])
+    calls = [SimpleNamespace(id=str(i), function=SimpleNamespace(name=n, arguments="{}")) for i, n in enumerate(names)]
+    verdict = validate_tool_calls(agent, SimpleNamespace(tool_calls=calls), "tool_calls",
+                                  messages=[], conversation_history=[], api_call_count=1, effective_task_id=None)
+    assert [tc.function.name for tc in calls[:2]] == ["work_stop", "schedule_cancel"]
+    assert verdict.mixed_invalid_batch is valid_neighbor
+    assert verdict.action == ("ok" if valid_neighbor else "continue")
+    assert [tc.function.name for tc in calls if tc.function.name in agent.valid_tool_names] == (
+        ["schedule_list"] if valid_neighbor else []
+    )
