@@ -68,10 +68,11 @@ def _partial_exit(agent, messages, conversation_history, api_call_count, final_r
 
 def validate_tool_calls(
     agent: Any, assistant_message: Any, finish_reason: str, *, messages: List[Dict[str, Any]],
-    conversation_history: Any, api_call_count: int, effective_task_id: Any,
+    conversation_history: Any, api_call_count: int, effective_task_id: Any, repair_names: bool = True,
 ) -> ToolValidationVerdict:
     """Validate ``assistant_message.tool_calls`` in place (ids uniquified, names
-    repaired, dict/empty args normalized to JSON strings). Strikes for invalid names
+    optionally repaired, dict/empty args normalized to JSON strings). With
+    `repair_names=False`, unknown names remain unknown. Strikes for invalid names
     advance only when a turn has NO valid call, so a degenerate model still halts at
     3; args cut off mid-stream (routers rewrite ``length`` → ``tool_calls``) are refused
     outright rather than retried."""
@@ -89,7 +90,7 @@ def validate_tool_calls(
 
     # Repair mismatched tool names before validating (model hallucinations).
     for tc in tool_calls:
-        if tc.function.name not in valid_names:
+        if repair_names and tc.function.name not in valid_names:
             repaired = agent._repair_tool_call(tc.function.name)
             if repaired:
                 print(f"{agent.log_prefix}🔧 Auto-repaired tool name: '{tc.function.name}' -> '{repaired}'")

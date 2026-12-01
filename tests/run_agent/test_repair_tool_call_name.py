@@ -51,6 +51,24 @@ class TestExistingBehaviorStillWorks:
         assert repair("browser_click") == "browser_click"
 
 
+@pytest.mark.parametrize("unknown", ["work_stop", "schedule_cancel"])
+def test_validation_can_disable_repair_in_a_mixed_batch(unknown):
+    from agent.turn_tool_validation import validate_tool_calls
+
+    def no_repair(name):
+        pytest.fail(f"unexpected attempt to repair {name}")
+
+    agent = SimpleNamespace(valid_tool_names={"work_start", "schedule_list"},
+                            _uniquify_tool_call_ids=lambda _: None, _repair_tool_call=no_repair,
+                            _buffer_vprint=lambda _: None)
+    calls = [SimpleNamespace(function=SimpleNamespace(name=name, arguments="{}")) for name in (unknown, "schedule_list")]
+    verdict = validate_tool_calls(agent, SimpleNamespace(tool_calls=calls), "tool_calls",
+                                  messages=[], conversation_history=[], api_call_count=1,
+                                  effective_task_id=None, repair_names=False)
+    assert verdict.action == "ok" and verdict.mixed_invalid_batch
+    assert [c.function.name for c in calls] == [unknown, "schedule_list"]
+
+
 
 
 
