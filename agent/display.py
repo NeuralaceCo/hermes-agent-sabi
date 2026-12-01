@@ -924,6 +924,14 @@ def _detect_tool_failure(tool_name: str, result: str | None) -> tuple[bool, str]
         err = data.get("error") or data.get("message")
         if err and (failed or "error" in data):
             return True, f" [{_trim_error(str(err))}]"
+    if tool_name == "web_extract":
+        rows = data.get("results") if isinstance(data, dict) else None
+        if isinstance(rows, list) and rows and data.get("success") is not False and all(
+            isinstance(row, dict) and row.get("error") is None and not row.get("blocked_by_policy")
+            and isinstance(row.get("content"), str) and row["content"].strip() for row in rows
+        ):
+            return False, ""
+        return True, " [error]"
     # Multimodal results (dicts) are successes; failures arrive as JSON-encoded strings.
     if isinstance(result, str) and (
         '"error"' in result[:500].lower() or '"failed"' in result[:500].lower() or result.startswith("Error")

@@ -3,6 +3,8 @@
 import json
 from unittest.mock import patch
 
+import pytest
+
 
 from model_tools import (
     handle_function_call,
@@ -75,6 +77,33 @@ class TestHandleFunctionCall:
             assert kwargs_by_hook[hook_name]["status"] == "error"
             assert kwargs_by_hook[hook_name]["error_type"] == "tool_error"
             assert kwargs_by_hook[hook_name]["error_message"] == "exit 1"
+
+    @pytest.mark.parametrize(("rows", "status"), [
+        ([{"content": "error"}, {"content": "failed"}], "ok"),
+        ([{"content": "Opening hours", "error": None}], "ok"),
+        ([{"error": "Fetch failed"}], "error"),
+        ([{"content": "Preview", "blocked_by_policy": True}], "error"),
+        ([{"content": "x" * 600}, {"error": "Unavailable"}], "error"),
+        ([{"title": "Title only", "content": " "}], "error"),
+        ([], "error"),
+    ])
+    def test_web_extract_reports_native_page_outcomes(self, rows, status):
+        from agent.tool_guardrails import classify_tool_failure
+        from tools.web_tools_truncate import _trim_results
+
+        urls = [f"https://example.com/{i}" for i in range(len(rows))]
+        result = json.dumps({"results": _trim_results([dict(row, url=url) for row, url in zip(rows, urls)])})
+        with (
+            patch("model_tools.registry.dispatch", return_value=result),
+            patch("hermes_cli.plugins.has_hook", return_value=True),
+            patch("hermes_cli.plugins.invoke_hook") as hooks,
+        ):
+            assert handle_function_call("web_extract", {"urls": urls}) == result
+
+        [post] = [call.kwargs for call in hooks.call_args_list if call.args == ("post_tool_call",)]
+        assert post["status"] == status
+        assert post["tool_name"] == "web_extract"
+        assert classify_tool_failure("web_extract", result)[0] == (status == "error")
 
     def test_no_listener_skips_post_and_transform_emit(self):
         """When no plugin is registered for post_tool_call /
