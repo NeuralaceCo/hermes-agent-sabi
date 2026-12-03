@@ -234,6 +234,25 @@ def apply_cap_run_token(env: dict) -> dict:
     return env
 
 
+def apply_session_id(env: dict) -> dict:
+    """Make *env*'s HERMES_SESSION_ID the session of the turn this context runs for (Cap A195).
+    Bound (even to "") => set; a delegate_task child carries the id of the turn that spawned
+    it. Never bound here while session context is engaged => removed: the ``os.environ`` mirror
+    is last writer wins across concurrent turns, so it must not reach a child. An unengaged CLI
+    keeps whatever *env* holds. Returns *env*."""
+    value = _SESSION_ID.get()
+    try:
+        from agent.delegation_context import spawning_session_id
+        value = spawning_session_id(value)
+    except Exception:
+        pass
+    if value is not _UNSET:
+        env["HERMES_SESSION_ID"] = "" if value is None else str(value)
+    elif _session_context_engaged:
+        env.pop("HERMES_SESSION_ID", None)
+    return env
+
+
 def get_session_env(name: str, default: str = "") -> str:
     """Read a session var by legacy ``HERMES_SESSION_*`` name; drop-in for os.getenv.  The
     ContextVar wins if ever set here (even to ``""``); else ``os.environ``; else *default*."""
