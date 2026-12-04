@@ -222,16 +222,19 @@ def _inject_session_context_env(env: dict) -> None:
     context is engaged ContextVars are authoritative — a bound value (incl. "") wins
     and an _UNSET var is STRIPPED, not inherited. An unengaged CLI keeps the mirror."""
     try:
-        from gateway.session_context import _UNSET, _VAR_MAP, session_context_engaged
+        from gateway.session_context import _UNSET, _VAR_MAP, apply_session_id, session_context_engaged
     except Exception:
         return
     _engaged = session_context_engaged()
     for var_name, var in _VAR_MAP.items():
+        if var_name == "HERMES_SESSION_ID":
+            continue  # apply_session_id's alone: a delegate_task child's own id never reaches env
         value = var.get()
         if value is not _UNSET:
             env[var_name] = "" if value is None else str(value)
         elif _engaged:
             env.pop(var_name, None)
+    apply_session_id(env)
 
 
 def _filter_secret_env(
