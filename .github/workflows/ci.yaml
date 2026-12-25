@@ -102,7 +102,7 @@ jobs:
   js-tests:
     name: JS & TS checks
     needs: detect
-    if: needs.detect.outputs.frontend == 'true'
+    if: github.repository == 'NousResearch/hermes-agent' && needs.detect.outputs.frontend == 'true'
     uses: ./.github/workflows/js-tests.yml
 
   installer-tests:
@@ -117,7 +117,7 @@ jobs:
     needs: detect
     # Only for PRs that touch a Rust crate. `.rs` is under apps/, so these
     # changes used to run the TypeScript matrix and nothing that compiles them.
-    if: needs.detect.outputs.rust == 'true'
+    if: github.repository == 'NousResearch/hermes-agent' && needs.detect.outputs.rust == 'true'
     uses: ./.github/workflows/rust-tests.yml
 
   e2e-desktop:
