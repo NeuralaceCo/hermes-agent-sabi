@@ -216,6 +216,49 @@ class TestQueueConsumptionAfterCompletion:
         assert drained == ["Q1", "Q2", "Q3"]
         assert runner._queue_depth(session_key, adapter=adapter) == 0
 
+    def test_a_chain_at_the_cap_keeps_every_queued_turn(self):
+        """A burst longer than the cap: the head the cap hands back must not replace the staged next one."""
+        from types import SimpleNamespace
+
+        from gateway.run import GatewayRunner
+
+        runner = GatewayRunner.__new__(GatewayRunner)
+        runner._queued_events = {}
+        adapter = _StubAdapter()
+        runner._adapter_for_source = MagicMock(return_value=adapter)
+        session_key = "capchat:dm:chain"
+        source = MagicMock()
+        queued = [f"Q{i}" for i in range(1, 10)]
+        for text in queued:
+            runner._enqueue_fifo(
+                session_key,
+                MessageEvent(text=text, message_type=MessageType.TEXT, source=source, message_id=text),
+                adapter,
+            )
+
+        ran = []
+        depth = 0
+        while runner._queue_depth(session_key, adapter=adapter):
+            event = runner._promote_queued_event(
+                session_key, adapter, _dequeue_pending_event(adapter, session_key)
+            )
+            if depth < runner._MAX_INTERRUPT_DEPTH:
+                depth += 1
+                ran.append(event.text)
+                continue
+            turn_ctx = SimpleNamespace(
+                source=source, session_id="sid", session_key=session_key, run_generation=1,
+                _interrupt_depth=depth, history=[], _status_thread_metadata=None,
+                result_holder=[{"final_response": "done"}],
+            )
+            asyncio.run(runner._run_agent_queued_followup(
+                turn_ctx, adapter, event.text, event, "done", {"messages": []}, None
+            ))
+            # The chain ends; the adapter's drain starts the slot's event as a fresh one.
+            depth = 0
+            ran.append(adapter._pending_messages.pop(session_key).text)
+        assert ran == queued
+
 
 class TestBusyInputModeQueueFifo:
     """Regression coverage for issue #28503.
